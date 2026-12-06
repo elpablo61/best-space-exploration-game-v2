@@ -8,7 +8,7 @@
 // CONTENTS only — it never removes the directory itself (that would fail
 // with EBUSY). Both runs then write the same bytes.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError } from './vendor/makefun-game.ts';
@@ -18,8 +18,10 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 // Clear the output dir's contents (never the dir itself), then fill it.
+// Entries are cleared in sorted order so repeated runs traverse the same
+// sequence deterministically.
 mkdirSync(out, { recursive: true });
-for (const entry of readdirSync(out)) {
+for (const entry of readdirSync(out).sort()) {
   rmSync(join(out, entry), { recursive: true, force: true });
 }
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -40,7 +42,14 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  const dossier = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossier);
+  // Validate what was actually written: re-read and parse the dossier so a
+  // truncated or corrupt write fails loudly here instead of at the scorer.
+  const written = JSON.parse(readFileSync(join(out, 'dossier.json'), 'utf8')) as { images?: unknown[]; text?: string };
+  console.log(`main.ts: dossier.json written (${dossier.length} bytes, ` +
+    `${written.images?.length ?? 0} screenshots, ` +
+    `${written.text?.length ?? 0} bytes of text)`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   console.error(`main.ts: no dossier.json written: ${err.message}`);
